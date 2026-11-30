@@ -6,7 +6,7 @@ This document shows the translation status of each locale file in the repository
 
 ### ![en_US](https://img.shields.io/badge/en__US-%E2%88%9A-brightgreen)
 
-### ![ca__ES](https://img.shields.io/badge/ca__ES-97.99%25-yellow)
+### ![ca__ES](https://img.shields.io/badge/ca__ES-97.90%25-yellow)
 
 <details>
 <summary>Missing keys in ca_ES.axaml</summary>
@@ -15,6 +15,7 @@ This document shows the translation status of each locale file in the repository
 - Text.Apply.CommitChanges.Tip
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.DeleteBranch.DeleteAttachedWorktree
 - Text.EditApiKey
 - Text.EditApiKey.ApiKey
@@ -36,7 +37,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![de__DE](https://img.shields.io/badge/de__DE-91.96%25-yellow)
+### ![de__DE](https://img.shields.io/badge/de__DE-91.87%25-yellow)
 
 <details>
 <summary>Missing keys in de_DE.axaml</summary>
@@ -47,6 +48,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CheckoutAsWorktree
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.CheckoutAsWorktree
 - Text.CheckoutAsWorktree.LocalBranch
@@ -132,7 +134,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![el__GR](https://img.shields.io/badge/el__GR-91.50%25-yellow)
+### ![el__GR](https://img.shields.io/badge/el__GR-91.42%25-yellow)
 
 <details>
 <summary>Missing keys in el_GR.axaml</summary>
@@ -143,6 +145,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CheckoutAsWorktree
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.CheckoutAsWorktree
 - Text.CheckoutAsWorktree.LocalBranch
@@ -233,13 +236,14 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![es__ES](https://img.shields.io/badge/es__ES-98.99%25-yellow)
+### ![es__ES](https://img.shields.io/badge/es__ES-98.90%25-yellow)
 
 <details>
 <summary>Missing keys in es_ES.axaml</summary>
 
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.GotoLine
 - Text.GotoLine.Range
 - Text.Preferences.General.CheckRepositoryStatusOnWelcome
@@ -252,7 +256,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![fr__FR](https://img.shields.io/badge/fr__FR-87.84%25-yellow)
+### ![fr__FR](https://img.shields.io/badge/fr__FR-87.76%25-yellow)
 
 <details>
 <summary>Missing keys in fr_FR.axaml</summary>
@@ -268,6 +272,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CheckoutAsWorktree
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.CheckoutAsWorktree
 - Text.CheckoutAsWorktree.LocalBranch
@@ -393,7 +398,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![he__IL](https://img.shields.io/badge/he__IL-87.84%25-yellow)
+### ![he__IL](https://img.shields.io/badge/he__IL-87.76%25-yellow)
 
 <details>
 <summary>Missing keys in he_IL.axaml</summary>
@@ -409,6 +414,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CheckoutAsWorktree
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.CheckoutAsWorktree
 - Text.CheckoutAsWorktree.LocalBranch
@@ -534,7 +540,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![id__ID](https://img.shields.io/badge/id__ID-91.96%25-yellow)
+### ![id__ID](https://img.shields.io/badge/id__ID-91.87%25-yellow)
 
 <details>
 <summary>Missing keys in id_ID.axaml</summary>
@@ -545,6 +551,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CheckoutAsWorktree
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.CheckoutAsWorktree
 - Text.CheckoutAsWorktree.LocalBranch
@@ -630,7 +637,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![it__IT](https://img.shields.io/badge/it__IT-81.99%25-yellow)
+### ![it__IT](https://img.shields.io/badge/it__IT-81.92%25-yellow)
 
 <details>
 <summary>Missing keys in it_IT.axaml</summary>
@@ -650,6 +657,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CompareWithSpecial
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.ChangeCM.ResetFileTo
 - Text.CheckoutAsWorktree
@@ -835,9 +843,16 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![ja__JP](https://img.shields.io/badge/ja__JP-%E2%88%9A-brightgreen)
+### ![ja__JP](https://img.shields.io/badge/ja__JP-99.91%25-yellow)
 
-### ![ko__KR](https://img.shields.io/badge/ko__KR-89.21%25-yellow)
+<details>
+<summary>Missing keys in ja_JP.axaml</summary>
+
+- Text.BranchCM.UnsetUpstream
+
+</details>
+
+### ![ko__KR](https://img.shields.io/badge/ko__KR-89.13%25-yellow)
 
 <details>
 <summary>Missing keys in ko_KR.axaml</summary>
@@ -850,6 +865,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.CheckoutAsWorktree
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.PushURL
 - Text.CheckoutAsWorktree
 - Text.CheckoutAsWorktree.LocalBranch
@@ -963,7 +979,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![pt__BR](https://img.shields.io/badge/pt__BR-57.86%25-red)
+### ![pt__BR](https://img.shields.io/badge/pt__BR-57.81%25-red)
 
 <details>
 <summary>Missing keys in pt_BR.axaml</summary>
@@ -985,6 +1001,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.InteractiveRebase.Manually
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.AheadBehind
 - Text.BranchTree.Behind
 - Text.BranchTree.PushURL
@@ -1432,13 +1449,14 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![ru__RU](https://img.shields.io/badge/ru__RU-99.27%25-yellow)
+### ![ru__RU](https://img.shields.io/badge/ru__RU-99.18%25-yellow)
 
 <details>
 <summary>Missing keys in ru_RU.axaml</summary>
 
 - Text.BranchCM.Pin
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.GotoLine
 - Text.GotoLine.Range
 - Text.Repository.PinnedBranches
@@ -1448,7 +1466,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![ta__IN](https://img.shields.io/badge/ta__IN-59.41%25-red)
+### ![ta__IN](https://img.shields.io/badge/ta__IN-59.36%25-red)
 
 <details>
 <summary>Missing keys in ta_IN.axaml</summary>
@@ -1495,6 +1513,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.ResetToSelectedCommit
 - Text.BranchCM.SwitchToWorktree
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.Ahead
 - Text.BranchTree.AheadBehind
 - Text.BranchTree.Behind
@@ -1900,7 +1919,7 @@ This document shows the translation status of each locale file in the repository
 
 </details>
 
-### ![uk__UA](https://img.shields.io/badge/uk__UA-60.15%25-red)
+### ![uk__UA](https://img.shields.io/badge/uk__UA-60.09%25-red)
 
 <details>
 <summary>Missing keys in uk_UA.axaml</summary>
@@ -1947,6 +1966,7 @@ This document shows the translation status of each locale file in the repository
 - Text.BranchCM.ResetToSelectedCommit
 - Text.BranchCM.SwitchToWorktree
 - Text.BranchCM.Unpin
+- Text.BranchCM.UnsetUpstream
 - Text.BranchTree.Ahead
 - Text.BranchTree.AheadBehind
 - Text.BranchTree.Behind
