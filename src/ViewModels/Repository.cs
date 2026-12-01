@@ -425,7 +425,7 @@ namespace SourceGit.ViewModels
             RebuildPinnedBranchTrees();
         }
 
-        private void RebuildPinnedBranchTrees()
+        private void RebuildPinnedBranchTrees(bool removeStale = false)
         {
             var pinned = _uiStates.PinnedBranches;
             var nodes = new List<BranchTreeNode>();
@@ -452,7 +452,7 @@ namespace SourceGit.ViewModels
                     branch.CommitterDate));
             }
 
-            if (stale.Count > 0)
+            if (removeStale && stale.Count > 0)
             {
                 foreach (var s in stale)
                     pinned.Remove(s);
@@ -1284,7 +1284,9 @@ namespace SourceGit.ViewModels
                     CurrentBranch = branches.Find(x => x.IsCurrent);
                     LocalBranchTrees = builder.Locals;
                     RemoteBranchTrees = builder.Remotes;
-                    RebuildPinnedBranchTrees();
+
+                    // `QueryBranches` returns an empty list when it fails, so pinned branches can not be considered deleted.
+                    RebuildPinnedBranchTrees(branches.Count > 0);
 
                     ValidateHistoryFilters(true);
 
