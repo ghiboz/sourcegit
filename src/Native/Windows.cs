@@ -29,6 +29,18 @@ namespace SourceGit.Native
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = false)]
         private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, int cild, IntPtr apidl, int dwFlags);
 
+        [DllImport("kernel32.dll")]
+        private static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AttachConsole(int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GenerateConsoleCtrlEvent(uint dwCtrlEvent, int dwProcessGroupId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FreeConsole();
+
         public void SetupApp(AppBuilder builder)
         {
             // Do nothing for now.
@@ -42,16 +54,30 @@ namespace SourceGit.Native
             window.Padding = new Thickness(0);
         }
 
-        public string GetDataDir()
+        public OS.Directories GetOrCreateDirectories()
         {
+            var dirs = new OS.Directories();
             var execFile = Environment.ProcessPath;
             var portableDir = Path.Combine(Path.GetDirectoryName(execFile)!, "data");
             if (Directory.Exists(portableDir))
-                return portableDir;
+            {
+                dirs.ConfigDir = portableDir;
+                dirs.CacheDir = portableDir;
+            }
+            else
+            {
+                var appDataDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "SourceGit");
 
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "SourceGit");
+                if (!Directory.Exists(appDataDir))
+                    Directory.CreateDirectory(appDataDir);
+
+                dirs.ConfigDir = appDataDir;
+                dirs.CacheDir = appDataDir;
+            }
+
+            return dirs;
         }
 
         public string FindGitExecutable()
@@ -127,11 +153,11 @@ namespace SourceGit.Native
             finder.VSCode(FindVSCode);
             finder.VSCodeInsiders(FindVSCodeInsiders);
             finder.VSCodium(FindVSCodium);
+            FindVisualStudio(finder);
             finder.Cursor(() => Path.Combine(localAppDataDir, @"Programs\Cursor\Cursor.exe"));
             finder.FindJetBrainsFromToolbox(() => Path.Combine(localAppDataDir, @"JetBrains\Toolbox"));
             finder.SublimeText(FindSublimeText);
             finder.Zed(FindZed);
-            FindVisualStudio(finder);
             return finder.Tools;
         }
 
@@ -145,21 +171,19 @@ namespace SourceGit.Native
 
         public void OpenTerminal(string workdir, string args)
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var cwd = string.IsNullOrEmpty(workdir) ? home : workdir;
-            var terminal = OS.ShellOrTerminal;
-
-            if (!File.Exists(terminal))
-            {
-                Models.Notification.Send(workdir, "Terminal is not specified! Please confirm that the correct shell/terminal has been configured.", true);
-                return;
-            }
-
             var startInfo = new ProcessStartInfo();
-            startInfo.WorkingDirectory = cwd;
-            startInfo.FileName = terminal;
+            startInfo.WorkingDirectory = workdir;
+            startInfo.FileName = OS.ShellOrTerminal;
             startInfo.Arguments = args;
-            Process.Start(startInfo);
+
+            try
+            {
+                Process.Start(startInfo);
+            }
+            catch (Exception e)
+            {
+                Models.Notification.Send(workdir, $"Failed to start '{OS.ShellOrTerminal}'. Reason: {e.Message}", true);
+            }
         }
 
         public void OpenInFileManager(string path)
@@ -194,6 +218,41 @@ namespace SourceGit.Native
             var start = new ProcessStartInfo("cmd", $"""/c start "" {info.FullName.Quoted()}""");
             start.CreateNoWindow = true;
             Process.Start(start);
+        }
+
+        public bool SupportSetSid()
+        {
+            return false;
+        }
+
+        public string GetSetSidExecutable()
+        {
+            return null;
+        }
+
+        public void TerminateProcess(Process proc)
+        {
+            var pid = proc.Id;
+            if (AttachConsole(pid))
+            {
+                SetConsoleCtrlHandler(IntPtr.Zero, true);
+                try
+                {
+                    if (!GenerateConsoleCtrlEvent(0, 0))
+                        proc.Kill(true);
+
+                    proc.WaitForExit(2000);
+                }
+                finally
+                {
+                    FreeConsole();
+                    SetConsoleCtrlHandler(IntPtr.Zero, false);
+                }
+            }
+            else
+            {
+                proc.Kill(true);
+            }
         }
 
         #region HELPER_METHODS
@@ -412,5 +471,141 @@ namespace SourceGit.Native
                 DwmExtendFrameIntoClientArea(platformHandle.Handle, ref margins);
             }, DispatcherPriority.Render);
         }
+    }
+
+    [SupportedOSPlatform("windows")]
+    public class WindowsCredentialManager : OS.IKeychain
+    {
+        [DllImport("Advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CredWriteW([In] ref CREDENTIAL userCredential, [In] uint flags);
+
+        [DllImport("Advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CredReadW(
+            string target,
+            int type,
+            int reservedFlag,
+            out IntPtr credentialPtr);
+
+        [DllImport("Advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CredDeleteW(
+            string target,
+            int type,
+            int flags);
+
+        [DllImport("Advapi32.dll", EntryPoint = "CredFree", SetLastError = false)]
+        private static extern void CredFree([In] IntPtr cred);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct CREDENTIAL
+        {
+            public int Flags;
+            public int Type;
+            public IntPtr TargetName;
+            public IntPtr Comment;
+            public FILETIME LastWritten;
+            public int CredentialBlobSize;
+            public IntPtr CredentialBlob;
+            public int Persist;
+            public int AttributeCount;
+            public IntPtr Attributes;
+            public IntPtr TargetAlias;
+            public IntPtr UserName;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FILETIME
+        {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+        }
+
+        public void Store(string host, string username, string password)
+        {
+            var secretBytes = Encoding.Unicode.GetBytes(password);
+            if (secretBytes.Length > CRED_MAX_CREDENTIAL_BLOB_SIZE)
+                throw new Exception("Password is too long. Maximum length is 2560 bytes.");
+
+            var blobPtr = Marshal.AllocCoTaskMem(secretBytes.Length);
+            Marshal.Copy(secretBytes, 0, blobPtr, secretBytes.Length);
+
+            var target = $"SourceGit - {username}@{host}";
+            var targetPtr = Marshal.StringToCoTaskMemUni(target);
+            var accountPtr = Marshal.StringToCoTaskMemUni(username);
+
+            var credential = new CREDENTIAL
+            {
+                Flags = 0,
+                Type = CRED_TYPE_GENERIC,
+                TargetName = targetPtr,
+                Comment = IntPtr.Zero,
+                LastWritten = default,
+                CredentialBlobSize = secretBytes.Length,
+                CredentialBlob = blobPtr,
+                Persist = CRED_PERSIST_LOCAL_MACHINE,
+                AttributeCount = 0,
+                Attributes = IntPtr.Zero,
+                TargetAlias = IntPtr.Zero,
+                UserName = accountPtr,
+            };
+
+            try
+            {
+                if (!CredWriteW(ref credential, 0))
+                {
+                    var error = Marshal.GetLastWin32Error();
+                    throw new Exception($"Failed to store credential. Error code: {error}");
+                }
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(blobPtr);
+                Marshal.FreeCoTaskMem(targetPtr);
+                Marshal.FreeCoTaskMem(accountPtr);
+            }
+        }
+
+        public string Read(string host, string username)
+        {
+            var target = $"SourceGit - {username}@{host}";
+            if (!CredReadW(target, CRED_TYPE_GENERIC, 0, out var credentialPtr))
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error == ERROR_NOT_FOUND)
+                    throw new Exception("Credential not found.");
+
+                throw new Exception($"Failed to read credential. Error code: {error}");
+            }
+
+            try
+            {
+                var credential = Marshal.PtrToStructure<CREDENTIAL>(credentialPtr);
+                if (credential.CredentialBlob == IntPtr.Zero || credential.CredentialBlobSize == 0)
+                    return string.Empty;
+
+                return Marshal.PtrToStringUni(credential.CredentialBlob, credential.CredentialBlobSize / 2);
+            }
+            finally
+            {
+                CredFree(credentialPtr);
+            }
+        }
+
+        public void Erase(string host, string username)
+        {
+            var target = $"SourceGit - {username}@{host}";
+            if (!CredDeleteW(target, CRED_TYPE_GENERIC, 0))
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error == ERROR_NOT_FOUND)
+                    return;
+
+                throw new Exception($"Failed to delete credential. Error code: {error}");
+            }
+        }
+
+        private const int CRED_TYPE_GENERIC = 1;
+        private const int CRED_PERSIST_LOCAL_MACHINE = 2;
+        private const int ERROR_NOT_FOUND = 1168;
+        private const int CRED_MAX_CREDENTIAL_BLOB_SIZE = 2560;
     }
 }

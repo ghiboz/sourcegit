@@ -24,6 +24,7 @@ namespace SourceGit.Views
                 BtnGotoPrevChange.HotKey = KeyGesture.Parse(isMacOS ? "Cmd+Alt+Up" : "Ctrl+Alt+Up");
                 BtnGotoNextChange.HotKey = KeyGesture.Parse(isMacOS ? "Cmd+Alt+Down" : "Ctrl+Alt+Down");
                 BtnGotoLastChange.HotKey = KeyGesture.Parse(isMacOS ? "Cmd+Alt+End" : "Ctrl+Alt+End");
+                BtnGotoLine.HotKey = KeyGesture.Parse(isMacOS ? "Cmd+G" : "Ctrl+G");
                 BtnOpenExternalMergeTool.HotKey = KeyGesture.Parse(isMacOS ? "Cmd+Shift+D" : "Ctrl+Shift+D");
             }
             else
@@ -32,6 +33,7 @@ namespace SourceGit.Views
                 BtnGotoPrevChange.HotKey = null;
                 BtnGotoNextChange.HotKey = null;
                 BtnGotoLastChange.HotKey = null;
+                BtnGotoLine.HotKey = null;
                 BtnOpenExternalMergeTool.HotKey = null;
             }
         }
@@ -44,6 +46,12 @@ namespace SourceGit.Views
                 vm.CheckSettings();
 
             ToggleHotkeyBindings(IsEffectivelyVisible);
+        }
+
+        protected override void OnUnloaded(RoutedEventArgs e)
+        {
+            base.OnUnloaded(e);
+            ToggleHotkeyBindings(false);
         }
 
         private void OnGotoFirstChange(object _, RoutedEventArgs e)
@@ -70,6 +78,12 @@ namespace SourceGit.Views
             e.Handled = true;
         }
 
+        private void OnGotoLine(object _, RoutedEventArgs e)
+        {
+            this.FindDescendantOfType<TextDiffView>()?.ShowGotoLine();
+            e.Handled = true;
+        }
+
         private void OnToggleButtonPropertyChanged(object sender, AvaloniaPropertyChangedEventArgs e)
         {
             if (e.Property == ToggleButton.IsCheckedProperty && DataContext is ViewModels.DiffContext vm)
@@ -82,6 +96,15 @@ namespace SourceGit.Views
             {
                 var vm = new ViewModels.SubmoduleRevisionCompare(diff);
                 this.ShowWindow(vm);
+            }
+        }
+
+        private async void OnOpenBinaryFileViewer(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { DataContext: Models.BinaryDiff diff } && diff.NewSize > 0)
+            {
+                await this.ShowDialogAsync(new ViewModels.BinaryFileViewer(diff.Repository, diff.FilePath, diff.NewRevision));
+                e.Handled = true;
             }
         }
     }

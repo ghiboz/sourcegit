@@ -53,6 +53,7 @@ namespace SourceGit.Models
         public int NewMode { get; set; } = 0;
         public string OldHash { get; set; } = string.Empty;
         public string NewHash { get; set; } = string.Empty;
+        public bool IsNewOrDeletedFile => OldMode != NewMode && (OldMode == 0 || NewMode == 0);
     }
 
     public class LFSDiff
@@ -63,6 +64,10 @@ namespace SourceGit.Models
 
     public class BinaryDiff
     {
+        public string Repository { get; set; } = string.Empty;
+        public string FilePath { get; set; } = string.Empty;
+        public string NewRevision { get; set; } = string.Empty;
+
         public long OldSize { get; set; } = 0;
         public long NewSize { get; set; } = 0;
     }

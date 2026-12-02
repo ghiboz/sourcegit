@@ -14,12 +14,11 @@ namespace SourceGit.Models
         CurrentBranchOnly,
         SelectedCommitsOnly,
         CurrentBranchAndSelectedCommits,
+        SelectedCommitsOnlyFirstParent,
     }
 
     public class CommitGraph
     {
-        public static List<Pen> Pens { get; } = [];
-
         public static void SetDefaultPens(double thickness = 2)
         {
             SetPens(s_defaultPenColors, thickness);
@@ -27,12 +26,21 @@ namespace SourceGit.Models
 
         public static void SetPens(List<Color> colors, double thickness)
         {
-            Pens.Clear();
+            var pens = new Pen[colors.Count];
+            for (var i = 0; i < colors.Count; i++)
+                pens[i] = new Pen(colors[i].ToUInt32(), thickness);
 
-            foreach (var c in colors)
-                Pens.Add(new Pen(c.ToUInt32(), thickness));
-
+            s_pens = pens;
             s_penCount = colors.Count;
+        }
+
+        public static Pen GetPen(int color)
+        {
+            var pens = s_pens;
+            if (pens.Length == 0)
+                return s_fallbackPen;
+
+            return pens[(uint)color < (uint)pens.Length ? color : 0];
         }
 
         public class Path(int color, bool isHighlighted)
@@ -70,7 +78,7 @@ namespace SourceGit.Models
         public List<Link> Links { get; } = [];
         public List<Dot> Dots { get; } = [];
 
-        public static CommitGraph Generate(List<Commit> commits, bool recalculateMergeState, bool firstParentOnlyEnabled, CommitGraphHighlighting highlighting, HashSet<string> highlightExtraCommits)
+        public static CommitGraph Generate(List<Commit> commits, bool firstParentOnlyEnabled, CommitGraphHighlighting highlighting, HashSet<string> highlightExtraCommits)
         {
             const double unitWidth = 12;
             const double halfWidth = 6;
@@ -82,28 +90,11 @@ namespace SourceGit.Models
             var ended = new List<PathHelper>();
             var offsetY = -halfHeight;
             var colorPicker = new ColorPicker();
-            var merged = new HashSet<string>();
+            var defHighlighting = highlighting == CommitGraphHighlighting.All;
 
             foreach (var commit in commits)
             {
                 PathHelper major = null;
-
-                // Update merge state of this commit.
-                if (recalculateMergeState)
-                {
-                    if (commit.IsMerged)
-                    {
-                        merged.Remove(commit.SHA);
-                        foreach (var p in commit.Parents)
-                            merged.Add(p);
-                    }
-                    else if (merged.Remove(commit.SHA))
-                    {
-                        commit.IsMerged = true;
-                        foreach (var p in commit.Parents)
-                            merged.Add(p);
-                    }
-                }
 
                 // Update current y offset
                 offsetY += unitHeight;
@@ -111,7 +102,7 @@ namespace SourceGit.Models
                 // Find first curves that links to this commit and marks others that links to this commit ended.
                 var offsetX = 4 - halfWidth;
                 var maxOffsetOld = unsolved.Count > 0 ? unsolved[^1].LastX : offsetX + unitWidth;
-                var isHighlighted = false;
+                var isHighlighted = defHighlighting;
                 foreach (var l in unsolved)
                 {
                     if (l.Next.Equals(commit.SHA, StringComparison.Ordinal))
@@ -160,35 +151,34 @@ namespace SourceGit.Models
                 // Calculate highlighted state
                 if (!isHighlighted)
                 {
-                    if (highlighting == CommitGraphHighlighting.All)
+                    switch (highlighting)
                     {
-                        isHighlighted = true;
-                    }
-                    else if (highlighting == CommitGraphHighlighting.CurrentBranchOnly)
-                    {
-                        isHighlighted = commit.IsMerged;
-                    }
-                    else if (highlighting == CommitGraphHighlighting.SelectedCommitsOnly)
-                    {
-                        isHighlighted = highlightExtraCommits.Remove(commit.SHA);
-                        if (isHighlighted)
-                        {
-                            foreach (var p in commit.Parents)
-                                highlightExtraCommits.Add(p);
-                        }
-                    }
-                    else
-                    {
-                        if (commit.IsMerged)
-                        {
-                            isHighlighted = true;
-                        }
-                        else if (highlightExtraCommits.Remove(commit.SHA))
-                        {
-                            isHighlighted = true;
-                            foreach (var p in commit.Parents)
-                                highlightExtraCommits.Add(p);
-                        }
+                        case CommitGraphHighlighting.CurrentBranchOnly:
+                            isHighlighted = commit.IsMerged;
+                            break;
+                        case CommitGraphHighlighting.SelectedCommitsOnly:
+                        case CommitGraphHighlighting.SelectedCommitsOnlyFirstParent:
+                            if (highlightExtraCommits.Remove(commit.SHA))
+                            {
+                                isHighlighted = true;
+                                // Highlight first parent, other parents are dealt with later
+                                if (commit.Parents.Count > 0)
+                                    highlightExtraCommits.Add(commit.Parents[0]);
+                            }
+                            break;
+                        default: // CommitGraphHighlighting.CurrentBranchAndSelectedCommits
+                            if (commit.IsMerged)
+                            {
+                                isHighlighted = true;
+                            }
+                            else if (highlightExtraCommits.Remove(commit.SHA))
+                            {
+                                isHighlighted = true;
+                                // Highlight first parent, other parents are dealt with later
+                                if (commit.Parents.Count > 0)
+                                    highlightExtraCommits.Add(commit.Parents[0]);
+                            }
+                            break;
                     }
                 }
                 commit.IsHighlightedInGraph = isHighlighted;
@@ -227,6 +217,9 @@ namespace SourceGit.Models
                 // Deal with other parents (the first parent has been processed)
                 if (!firstParentOnlyEnabled)
                 {
+                    if (highlighting == CommitGraphHighlighting.SelectedCommitsOnlyFirstParent)
+                        isHighlighted = false;
+
                     for (int j = 1; j < commit.Parents.Count; j++)
                     {
                         var parentHash = commit.Parents[j];
@@ -434,6 +427,8 @@ namespace SourceGit.Models
         }
 
         private static int s_penCount = 0;
+        private static Pen[] s_pens = [];
+        private static readonly Pen s_fallbackPen = new Pen(Brushes.Gray, 2);
         private static readonly List<Color> s_defaultPenColors = [
             Colors.Orange,
             Colors.ForestGreen,

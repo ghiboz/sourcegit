@@ -31,6 +31,8 @@ namespace SourceGit.Models
 
         public string Name { get; set; }
         public string URL { get; set; }
+        public string PushURL { get; set; }
+        public string PrivateSSHKey { get; set; }
         public bool DisableAutoFetch { get; set; }
 
         public static bool IsSSH(string url)
@@ -80,6 +82,11 @@ namespace SourceGit.Models
             if (match.Success)
             {
                 var host = match.Groups[1].Value;
+
+                // Bitbucket Cloud serves SSH from `ssh.bitbucket.org`, but its web pages live on `bitbucket.org`.
+                if (host.Equals("ssh.bitbucket.org", StringComparison.Ordinal))
+                    host = "bitbucket.org";
+
                 var supportHTTPS = HTTPSValidator.IsSupported(host);
                 var scheme = supportHTTPS ? "https" : "http";
                 url = $"{scheme}://{host}/{match.Groups[2].Value}";

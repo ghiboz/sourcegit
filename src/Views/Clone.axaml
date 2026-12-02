@@ -35,7 +35,7 @@
                 Data="{StaticResource Icons.Link}"
                 Fill="{DynamicResource Brush.FG1}"/>
         </TextBox.InnerLeftContent>
-        
+
         <TextBox.InnerRightContent>
           <v:RemoteProtocolSwitcher Url="{Binding Remote, Mode=TwoWay}"/>
         </TextBox.InnerRightContent>
@@ -59,7 +59,7 @@
                 Data="{StaticResource Icons.Password}"
                 Fill="{DynamicResource Brush.FG1}"/>
         </TextBox.InnerLeftContent>
-        
+
         <TextBox.InnerRightContent>
           <Button Classes="icon_button" Width="28" Height="28" Click="SelectSSHKey">
             <Path Data="{StaticResource Icons.Folder.Open}" Fill="{DynamicResource Brush.FG1}"/>
@@ -111,10 +111,17 @@
                 Height="28" Padding="8,0"
                 VerticalAlignment="Center" HorizontalAlignment="Stretch"
                 ItemsSource="{Binding Groups}"
-                SelectedItem="{Binding SelectedGroup, Mode=TwoWay}">
+                SelectedIndex="{Binding SelectedGroupIndex, Mode=TwoWay}">
         <ComboBox.ItemTemplate>
-          <DataTemplate DataType="vm:RepositoryNode">
-            <TextBlock Text="{Binding Name, Mode=OneWay}"/>
+          <DataTemplate DataType="vm:TargetGroup">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="{Binding Name, Mode=OneWay}"/>
+              <TextBlock Grid.Column="1"
+                         Text="{Binding Description, Mode=OneWay}"
+                         Margin="8,0,0,0"
+                         Foreground="{DynamicResource Brush.FG2}"/>
+            </Grid>
           </DataTemplate>
         </ComboBox.ItemTemplate>
       </ComboBox>

@@ -1,6 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.IO;
+using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,9 +29,12 @@ namespace SourceGit.ViewModels
             }
         }
 
+        public CancellationToken StatusCheckCancellationToken => _statusCheckCancellation.Token;
+
         public Welcome()
         {
             Refresh();
+            Preferences.Instance.PropertyChanged += OnPreferencesPropertyChanged;
         }
 
         public void Refresh()
@@ -60,14 +63,41 @@ namespace SourceGit.ViewModels
 
             _isUpdatingStatus = true;
 
-            // avoid collection was modified while enumerating.
-            var nodes = new List<RepositoryNode>();
-            nodes.AddRange(Preferences.Instance.RepositoryNodes);
+            try
+            {
+                // avoid collection was modified while enumerating.
+                var nodes = new List<RepositoryNode>();
+                nodes.AddRange(Preferences.Instance.RepositoryNodes);
 
-            foreach (var node in nodes)
-                await node.UpdateStatusAsync(force, token);
+                foreach (var node in nodes)
+                    await node.UpdateStatusAsync(force, token);
+            }
+            finally
+            {
+                _isUpdatingStatus = false;
+            }
+        }
 
-            _isUpdatingStatus = false;
+        private async void OnPreferencesPropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(Preferences.CheckRepositoryStatusOnWelcome))
+                return;
+
+            if (Preferences.Instance.CheckRepositoryStatusOnWelcome)
+            {
+                while (_isUpdatingStatus)
+                    await Task.Delay(50);
+
+                if (!Preferences.Instance.CheckRepositoryStatusOnWelcome)
+                    return;
+
+                await UpdateStatusAsync(false, _statusCheckCancellation.Token);
+            }
+            else
+            {
+                _statusCheckCancellation.Cancel();
+                _statusCheckCancellation = new CancellationTokenSource();
+            }
         }
 
         public void ToggleNodeIsExpanded(RepositoryNode node)
@@ -100,32 +130,16 @@ namespace SourceGit.ViewModels
             }
         }
 
-        public async Task<string> GetRepositoryRootAsync(string path)
+        public async Task<Commands.Command.Result> GetRepositoryRootAsync(string path)
         {
             if (!Preferences.Instance.IsGitConfigured())
-            {
-                Models.Notification.Send(null, App.Text("NotConfigured"), true);
-                return null;
-            }
+                return Commands.Command.Result.Failed(App.Text("NotConfigured"));
 
-            var root = path;
-            if (!Directory.Exists(root))
-            {
-                if (File.Exists(root))
-                    root = Path.GetDirectoryName(root);
-                else
-                    return null;
-            }
-
-            var isBare = await new Commands.IsBareRepository(root).GetResultAsync();
+            var isBare = await new Commands.IsBareRepository(path).GetResultAsync();
             if (isBare)
-                return root;
+                return new Commands.Command.Result { IsSuccess = true, StdOut = path };
 
-            var rs = await new Commands.QueryRepositoryRootPath(root).GetResultAsync();
-            if (!rs.IsSuccess || string.IsNullOrWhiteSpace(rs.StdOut))
-                return null;
-
-            return rs.StdOut.Trim();
+            return await new Commands.QueryRepositoryRootPath(path).GetResultAsync();
         }
 
         public async Task AddRepositoryAsync(string path, RepositoryNode parent, bool moveNode, bool open)
@@ -291,5 +305,6 @@ namespace SourceGit.ViewModels
 
         private string _searchFilter = string.Empty;
         private bool _isUpdatingStatus = false;
+        private CancellationTokenSource _statusCheckCancellation = new();
     }
 }

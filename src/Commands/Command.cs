@@ -62,7 +62,7 @@ namespace SourceGit.Commands
                         lock (capturedLock)
                         {
                             if (captured is { Process: { HasExited: false } })
-                                captured.Process.Kill();
+                                Native.OS.TerminateProcess(captured.Process);
                         }
                     });
                 }
@@ -147,50 +147,29 @@ namespace SourceGit.Commands
                 return Result.Failed(e.Message);
             }
 
-            var rs = new Result() { IsSuccess = true };
-            rs.StdOut = await proc.StandardOutput.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
-            rs.StdErr = await proc.StandardError.ReadToEndAsync(CancellationToken).ConfigureAwait(false);
-            await proc.WaitForExitAsync(CancellationToken).ConfigureAwait(false);
+            var stdOutTask = proc.StandardOutput.ReadToEndAsync(CancellationToken);
+            var stdErrTask = proc.StandardError.ReadToEndAsync(CancellationToken);
+            var waitForExitTask = proc.WaitForExitAsync(CancellationToken);
 
-            rs.IsSuccess = proc.ExitCode == 0;
-            return rs;
+            await Task.WhenAll(stdOutTask, stdErrTask, waitForExitTask).ConfigureAwait(false);
+
+            return new Result
+            {
+                IsSuccess = proc.ExitCode == 0,
+                StdOut = await stdOutTask.ConfigureAwait(false),
+                StdErr = await stdErrTask.ConfigureAwait(false)
+            };
         }
 
         protected ProcessStartInfo CreateGitStartInfo(bool redirect)
         {
-            var start = new ProcessStartInfo();
-            start.FileName = Native.OS.GitExecutable;
-            start.UseShellExecute = false;
-            start.CreateNoWindow = true;
-
-            if (redirect)
-            {
-                start.RedirectStandardOutput = true;
-                start.RedirectStandardError = true;
-                start.StandardOutputEncoding = Encoding.UTF8;
-                start.StandardErrorEncoding = Encoding.UTF8;
-            }
-
-            // Force using this app as SSH askpass program
+            var useSetSid = CancellationToken.CanBeCanceled && Native.OS.SupportSetSid();
             var selfExecFile = Environment.ProcessPath;
-            start.Environment.Add("SSH_ASKPASS", selfExecFile); // Can not use parameter here, because it invoked by SSH with `exec`
-            start.Environment.Add("SSH_ASKPASS_REQUIRE", "prefer");
-            start.Environment.Add("SOURCEGIT_LAUNCH_AS_ASKPASS", "TRUE");
-            if (!OperatingSystem.IsLinux())
-                start.Environment.Add("DISPLAY", "required");
-
-            // If an SSH private key was provided, sets the environment.
-            if (!start.Environment.ContainsKey("GIT_SSH_COMMAND") && !string.IsNullOrEmpty(SSHKey))
-                start.Environment.Add("GIT_SSH_COMMAND", $"ssh -i '{SSHKey}' -F '/dev/null'");
-
-            // Force using en_US.UTF-8 locale
-            if (OperatingSystem.IsLinux())
-            {
-                start.Environment.Add("LANG", "C");
-                start.Environment.Add("LC_ALL", "C");
-            }
-
             var builder = new StringBuilder(2048);
+
+            if (useSetSid)
+                builder.Append(Native.OS.GitExecutable.Quoted()).Append(' ');
+
             builder
                 .Append("--no-pager -c core.quotepath=off -c credential.helper=")
                 .Append(Native.OS.CredentialHelper)
@@ -210,7 +189,38 @@ namespace SourceGit.Commands
             }
 
             builder.Append(Args);
+
+            var start = new ProcessStartInfo();
+            start.FileName = useSetSid ? Native.OS.GetSetSidExecutable() : Native.OS.GitExecutable;
             start.Arguments = builder.ToString();
+            start.UseShellExecute = false;
+            start.CreateNoWindow = true;
+
+            if (redirect)
+            {
+                start.RedirectStandardOutput = true;
+                start.RedirectStandardError = true;
+                start.StandardOutputEncoding = Encoding.UTF8;
+                start.StandardErrorEncoding = Encoding.UTF8;
+            }
+
+            // Force using this app as SSH askpass program
+            start.Environment.Add("SSH_ASKPASS", selfExecFile); // Can not use parameter here, because it invoked by SSH with `exec`
+            start.Environment.Add("SSH_ASKPASS_REQUIRE", "prefer");
+            start.Environment.Add("SOURCEGIT_LAUNCH_AS_ASKPASS", "TRUE");
+            if (!OperatingSystem.IsLinux())
+                start.Environment.Add("DISPLAY", "required");
+
+            // If an SSH private key was provided, sets the environment.
+            if (!start.Environment.ContainsKey("GIT_SSH_COMMAND") && !string.IsNullOrEmpty(SSHKey))
+                start.Environment.Add("GIT_SSH_COMMAND", $"ssh -i '{SSHKey}' -o AddKeysToAgent=yes");
+
+            // Force the C locale on Unix, so that git's output (including fatal errors) can always be parsed.
+            if (!OperatingSystem.IsWindows())
+            {
+                start.Environment.Add("LANG", "C");
+                start.Environment.Add("LC_ALL", "C");
+            }
 
             // Working directory
             if (!string.IsNullOrEmpty(WorkingDirectory))

@@ -21,6 +21,10 @@ namespace SourceGit.Views
             if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
                 DataContext is ViewModels.ChangeTreeNode { IsFolder: true } node)
             {
+                var container = this.FindAncestorOfType<ChangeCollectionContainer>();
+                if (container != null)
+                    container.SelectedItem = node;
+
                 var tree = this.FindAncestorOfType<ChangeCollectionView>();
                 tree?.ToggleNodeIsExpanded(node);
             }
@@ -138,16 +142,16 @@ namespace SourceGit.Views
             set => SetAndRaise(ChangesProperty, ref _changes, value);
         }
 
-        public static readonly DirectProperty<ChangeCollectionView, List<Models.Change>> SelectedChangesProperty =
-            AvaloniaProperty.RegisterDirect<ChangeCollectionView, List<Models.Change>>(
-                nameof(SelectedChanges),
-                static o => o.SelectedChanges,
-                static (o, v) => o.SelectedChanges = v);
+        public static readonly DirectProperty<ChangeCollectionView, ViewModels.ChangeSelection> SelectionProperty =
+            AvaloniaProperty.RegisterDirect<ChangeCollectionView, ViewModels.ChangeSelection>(
+                nameof(Selection),
+                static o => o.Selection,
+                static (o, v) => o.Selection = v);
 
-        public List<Models.Change> SelectedChanges
+        public ViewModels.ChangeSelection Selection
         {
-            get => _selectedChanges;
-            set => SetAndRaise(SelectedChangesProperty, ref _selectedChanges, value);
+            get => _selection;
+            set => SetAndRaise(SelectionProperty, ref _selection, value);
         }
 
         public static readonly RoutedEvent<RoutedEventArgs> ChangeDoubleTappedEvent =
@@ -200,7 +204,7 @@ namespace SourceGit.Views
 
         public Models.Change GetNextChangeWithoutSelection()
         {
-            var selected = _selectedChanges;
+            var selected = _selection.Changes;
             var changes = Changes;
             if (selected == null || selected.Count == 0)
                 return changes.Count > 0 ? changes[0] : null;
@@ -217,6 +221,7 @@ namespace SourceGit.Views
             if (Content is ViewModels.ChangeCollectionAsTree tree)
             {
                 var lastUnselected = -1;
+                var selectionAtEnd = false;
                 for (int i = tree.Rows.Count - 1; i >= 0; i--)
                 {
                     var row = tree.Rows[i];
@@ -225,12 +230,19 @@ namespace SourceGit.Views
                         if (set.Contains(row.FullPath))
                         {
                             if (lastUnselected == -1)
+                            {
+                                selectionAtEnd = true;
                                 continue;
+                            }
 
                             break;
                         }
 
                         lastUnselected = i;
+
+                        // Nothing unselected after the selection: use the previous item.
+                        if (selectionAtEnd)
+                            break;
                     }
                 }
 
@@ -240,17 +252,25 @@ namespace SourceGit.Views
             else
             {
                 var lastUnselected = -1;
+                var selectionAtEnd = false;
                 for (int i = changes.Count - 1; i >= 0; i--)
                 {
                     if (set.Contains(changes[i].Path))
                     {
                         if (lastUnselected == -1)
+                        {
+                            selectionAtEnd = true;
                             continue;
+                        }
 
                         break;
                     }
 
                     lastUnselected = i;
+
+                    // Nothing unselected after the selection: use the previous item.
+                    if (selectionAtEnd)
+                        break;
                 }
 
                 if (lastUnselected != -1)
@@ -275,7 +295,7 @@ namespace SourceGit.Views
                 UpdateDataSource(true);
             else if (change.Property == ChangesProperty)
                 UpdateDataSource(false);
-            else if (change.Property == SelectedChangesProperty)
+            else if (change.Property == SelectionProperty)
                 UpdateSelection();
 
             if (change.Property == EnableCompactFoldersProperty && ViewMode == Models.ChangeViewMode.Tree)
@@ -332,43 +352,14 @@ namespace SourceGit.Views
 
         private void OnRowSelectionChanged(object sender, SelectionChangedEventArgs _)
         {
-            if (_disableSelectionChangingEvent)
+            if (_disableSelectionChangingEvent || sender is not ListBox listBox)
                 return;
 
             _disableSelectionChangingEvent = true;
 
-            var selected = new List<Models.Change>();
-            if (sender is ListBox { SelectedItems: { } selectedItems })
-            {
-                foreach (var item in selectedItems)
-                {
-                    if (item is Models.Change c)
-                        selected.Add(c);
-                    else if (item is ViewModels.ChangeTreeNode node)
-                        CollectChangesInNode(selected, node);
-                }
-            }
-
-            var old = SelectedChanges ?? [];
-            if (old.Count != selected.Count)
-            {
-                SelectedChanges = selected;
-            }
-            else
-            {
-                bool allEquals = true;
-                foreach (var c in old)
-                {
-                    if (!selected.Contains(c))
-                    {
-                        allEquals = false;
-                        break;
-                    }
-                }
-
-                if (!allEquals)
-                    SelectedChanges = selected;
-            }
+            var selection = new ViewModels.ChangeSelection(listBox.SelectedItems);
+            if (selection.IsChanged(_selection))
+                Selection = selection;
 
             _disableSelectionChangingEvent = false;
         }
@@ -398,7 +389,7 @@ namespace SourceGit.Views
                 return;
             }
 
-            var selected = _selectedChanges ?? [];
+            var selected = _selection?.Changes ?? [];
             if (ViewMode == Models.ChangeViewMode.Tree)
             {
                 var oldFolded = new HashSet<string>();
@@ -462,7 +453,7 @@ namespace SourceGit.Views
 
             _disableSelectionChangingEvent = true;
 
-            var selected = _selectedChanges ?? [];
+            var selected = _selection?.Changes ?? [];
             if (Content is ViewModels.ChangeCollectionAsTree tree)
             {
                 tree.SelectedRows.Clear();
@@ -496,19 +487,6 @@ namespace SourceGit.Views
             _disableSelectionChangingEvent = false;
         }
 
-        private void CollectChangesInNode(List<Models.Change> outs, ViewModels.ChangeTreeNode node)
-        {
-            if (node.IsFolder)
-            {
-                foreach (var child in node.Children)
-                    CollectChangesInNode(outs, child);
-            }
-            else if (!outs.Contains(node.Change))
-            {
-                outs.Add(node.Change);
-            }
-        }
-
         private void UpdateRowTips(Control control, Models.Change change)
         {
             var tip = new TextBlock() { TextWrapping = TextWrapping.Wrap };
@@ -528,7 +506,7 @@ namespace SourceGit.Views
         private Models.ChangeViewMode _viewMode = Models.ChangeViewMode.Tree;
         private bool _enableCompactFolders = false;
         private List<Models.Change> _changes = null;
-        private List<Models.Change> _selectedChanges = null;
+        private ViewModels.ChangeSelection _selection = new(null);
         private bool _disableSelectionChangingEvent = false;
     }
 }

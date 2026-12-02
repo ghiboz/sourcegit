@@ -3,12 +3,16 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
+using AvaloniaEdit.Rendering;
 using AvaloniaEdit.TextMate;
 
 namespace SourceGit.Views
@@ -22,15 +26,6 @@ namespace SourceGit.Views
         {
             get => GetValue(TabWidthProperty);
             set => SetValue(TabWidthProperty, value);
-        }
-
-        public static readonly StyledProperty<bool> UseSyntaxHighlightingProperty =
-            AvaloniaProperty.Register<RevisionTextFileView, bool>(nameof(UseSyntaxHighlighting));
-
-        public bool UseSyntaxHighlighting
-        {
-            get => GetValue(UseSyntaxHighlightingProperty);
-            set => SetValue(UseSyntaxHighlightingProperty, value);
         }
 
         protected override Type StyleKeyOverride => typeof(TextEditor);
@@ -50,6 +45,7 @@ namespace SourceGit.Views
 
             TextArea.LeftMargins[0].Margin = new Thickness(8, 0);
             TextArea.TextView.Margin = new Thickness(4, 0);
+            TextArea.TextView.BackgroundRenderers.Add(new LineFlashRenderer(this, () => _flashLine));
         }
 
         protected override void OnLoaded(RoutedEventArgs e)
@@ -57,7 +53,10 @@ namespace SourceGit.Views
             base.OnLoaded(e);
 
             TextArea.TextView.ContextRequested += OnTextViewContextRequested;
-            UpdateTextMate();
+
+            _textMate ??= Models.TextMateHelper.CreateForEditor(this);
+            if (DataContext is Models.RevisionTextFile file)
+                Models.TextMateHelper.SetGrammarByFileName(_textMate, file.FileName);
         }
 
         protected override void OnUnloaded(RoutedEventArgs e)
@@ -97,10 +96,24 @@ namespace SourceGit.Views
 
             if (change.Property == TabWidthProperty)
                 Options.IndentationSize = TabWidth;
-            else if (change.Property == UseSyntaxHighlightingProperty)
-                UpdateTextMate();
             else if (change.Property.Name == nameof(ActualThemeVariant) && change.NewValue != null)
                 Models.TextMateHelper.SetThemeByApp(_textMate);
+        }
+
+        public void FlashLine(int line)
+        {
+            _flashLine = line;
+            _flashUntil = Environment.TickCount64 + 800;
+            TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (Environment.TickCount64 >= _flashUntil)
+                {
+                    _flashLine = -1;
+                    TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+                }
+            }, TimeSpan.FromMilliseconds(800));
         }
 
         private void OnTextViewContextRequested(object sender, ContextRequestedEventArgs e)
@@ -134,26 +147,9 @@ namespace SourceGit.Views
             e.Handled = true;
         }
 
-        private void UpdateTextMate()
-        {
-            if (UseSyntaxHighlighting)
-            {
-                _textMate ??= Models.TextMateHelper.CreateForEditor(this);
-
-                if (DataContext is Models.RevisionTextFile file)
-                    Models.TextMateHelper.SetGrammarByFileName(_textMate, file.FileName);
-            }
-            else if (_textMate != null)
-            {
-                _textMate.Dispose();
-                _textMate = null;
-                GC.Collect();
-
-                TextArea.TextView.Redraw();
-            }
-        }
-
         private TextMate.Installation _textMate = null;
+        private int _flashLine = -1;
+        private long _flashUntil;
     }
 
     public partial class RevisionFileContentViewer : UserControl
@@ -162,5 +158,67 @@ namespace SourceGit.Views
         {
             InitializeComponent();
         }
+
+        protected override void OnDataContextChanged(EventArgs e)
+        {
+            base.OnDataContextChanged(e);
+            FindGotoLineBar()?.Close();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+
+            var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            if (e.Key == Key.G && e.KeyModifiers == modifier && ShowGotoLine())
+                e.Handled = true;
+        }
+
+        private async void OnOpenBinaryFileViewer(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Control { DataContext: Models.RevisionBinaryFile vm })
+                return;
+
+            await this.ShowDialogAsync(new ViewModels.BinaryFileViewer(vm.Repository, vm.File, vm.Revision));
+            e.Handled = true;
+        }
+
+        private bool ShowGotoLine()
+        {
+            var bar = FindGotoLineBar();
+            var editor = FindEditor();
+            if (bar == null || editor?.Document == null)
+                return false;
+
+            if (bar.IsVisible)
+            {
+                bar.Close();
+                return true;
+            }
+
+            bar.Open(editor.Document.LineCount);
+            return true;
+        }
+
+        private void OnGotoLinePreview(object sender, int line)
+        {
+            var editor = FindEditor();
+            if (editor == null)
+                return;
+
+            editor.TextArea.Caret.Line = line;
+            editor.ScrollToLine(line);
+            editor.FlashLine(line);
+        }
+
+        private void OnGotoLineClosed(object sender, EventArgs e)
+        {
+            FindGotoLineBar()?.Close();
+            FindEditor()?.TextArea.Focus();
+        }
+
+        private GotoLineBar FindGotoLineBar() => this.FindDescendantOfType<GotoLineBar>();
+
+        private RevisionTextFileView FindEditor() => this.FindDescendantOfType<RevisionTextFileView>();
     }
 }

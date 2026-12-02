@@ -45,10 +45,41 @@ namespace SourceGit.ViewModels
             set;
         } = new();
 
+        public bool FocusOnCurrentBranch
+        {
+            get => _uiStates.FocusOnCurrentBranch;
+            set
+            {
+                if (value != _uiStates.FocusOnCurrentBranch)
+                {
+                    _uiStates.FocusOnCurrentBranch = value;
+                    OnPropertyChanged();
+
+                    if (value && _historyFilterMode != Models.FilterMode.None)
+                        ClearHistoryFilters();
+                    else
+                        RefreshCommits();
+                }
+            }
+        }
+
         public Models.FilterMode HistoryFilterMode
         {
             get => _historyFilterMode;
             private set => SetProperty(ref _historyFilterMode, value);
+        }
+
+        public bool IsHistoryFiltersCollapsed
+        {
+            get => _uiStates.IsHistoryFiltersCollapsed;
+            set
+            {
+                if (value != _uiStates.IsHistoryFiltersCollapsed)
+                {
+                    _uiStates.IsHistoryFiltersCollapsed = value;
+                    OnPropertyChanged();
+                }
+            }
         }
 
         public bool HasAllowedSignersFile
@@ -63,7 +94,7 @@ namespace SourceGit.ViewModels
             {
                 if (SetProperty(ref _selectedViewIndex, value))
                 {
-                    OnPropertyChanged(nameof(IsHistoriesVisible));
+                    OnPropertyChanged(nameof(IsDashboardVisible));
                     OnPropertyChanged(nameof(IsWorkingCopyVisible));
                     OnPropertyChanged(nameof(IsStashesVisible));
                 }
@@ -85,7 +116,7 @@ namespace SourceGit.ViewModels
             get => _stashesPage;
         }
 
-        public bool IsHistoriesVisible
+        public bool IsDashboardVisible
         {
             get => SelectedViewIndex == 0;
         }
@@ -100,32 +131,6 @@ namespace SourceGit.ViewModels
             get => SelectedViewIndex == 2;
         }
 
-        public bool EnableTopoOrderInHistory
-        {
-            get => _uiStates.EnableTopoOrderInHistory;
-            set
-            {
-                if (value != _uiStates.EnableTopoOrderInHistory)
-                {
-                    _uiStates.EnableTopoOrderInHistory = value;
-                    RefreshCommits();
-                }
-            }
-        }
-
-        public Models.HistoryShowFlags HistoryShowFlags
-        {
-            get => _uiStates.HistoryShowFlags;
-            private set
-            {
-                if (value != _uiStates.HistoryShowFlags)
-                {
-                    _uiStates.HistoryShowFlags = value;
-                    RefreshCommits();
-                }
-            }
-        }
-
         public string Filter
         {
             get => _filter;
@@ -136,6 +141,7 @@ namespace SourceGit.ViewModels
                     var builder = BuildBranchTree(_branches, _remotes);
                     LocalBranchTrees = builder.Locals;
                     RemoteBranchTrees = builder.Remotes;
+                    RebuildPinnedBranchTrees();
                     VisibleTags = BuildVisibleTags();
                     VisibleSubmodules = BuildVisibleSubmodules();
                 }
@@ -145,7 +151,14 @@ namespace SourceGit.ViewModels
         public List<Models.Remote> Remotes
         {
             get => _remotes;
-            private set => SetProperty(ref _remotes, value);
+            private set
+            {
+                if (SetProperty(ref _remotes, value))
+                {
+                    if (_histories != null)
+                        _histories.HasSingleRemote = value != null && value.Count == 1;
+                }
+            }
         }
 
         public List<Models.Branch> Branches
@@ -162,7 +175,9 @@ namespace SourceGit.ViewModels
                 var oldHead = _currentBranch?.Head;
                 if (SetProperty(ref _currentBranch, value))
                 {
-                    _histories?.NotifyCurrentBranchChanged();
+                    if (_histories != null)
+                        _histories.CurrentBranch = value;
+
                     if (value != null && !value.Head.Equals(oldHead, StringComparison.Ordinal) && _workingCopy is { UseAmend: true })
                         _workingCopy.UseAmend = false;
                 }
@@ -179,6 +194,18 @@ namespace SourceGit.ViewModels
         {
             get => _remoteBranchTrees;
             private set => SetProperty(ref _remoteBranchTrees, value);
+        }
+
+        public List<BranchTreeNode> PinnedBranchTrees
+        {
+            get => _pinnedBranchTrees;
+            private set => SetProperty(ref _pinnedBranchTrees, value);
+        }
+
+        public bool HasPinnedBranches
+        {
+            get => _hasPinnedBranches;
+            private set => SetProperty(ref _hasPinnedBranches, value);
         }
 
         public List<Worktree> Worktrees
@@ -271,24 +298,17 @@ namespace SourceGit.ViewModels
             }
         }
 
-        public bool IsSearchingCommits
+        public bool IsPinnedBranchGroupExpanded
         {
-            get => _isSearchingCommits;
+            get => _uiStates.IsPinnedBranchesExpandedInSideBar;
             set
             {
-                if (SetProperty(ref _isSearchingCommits, value))
+                if (value != _uiStates.IsPinnedBranchesExpandedInSideBar)
                 {
-                    if (value)
-                        SelectedViewIndex = 0;
-                    else
-                        _searchCommitContext.EndSearch();
+                    _uiStates.IsPinnedBranchesExpandedInSideBar = value;
+                    OnPropertyChanged();
                 }
             }
-        }
-
-        public SearchCommitContext SearchCommitContext
-        {
-            get => _searchCommitContext;
         }
 
         public bool IsLocalBranchGroupExpanded
@@ -367,6 +387,7 @@ namespace SourceGit.ViewModels
                 var builder = BuildBranchTree(_branches, _remotes);
                 LocalBranchTrees = builder.Locals;
                 RemoteBranchTrees = builder.Remotes;
+                RebuildPinnedBranchTrees();
             }
         }
 
@@ -381,7 +402,65 @@ namespace SourceGit.ViewModels
                 var builder = BuildBranchTree(_branches, _remotes);
                 LocalBranchTrees = builder.Locals;
                 RemoteBranchTrees = builder.Remotes;
+                RebuildPinnedBranchTrees();
             }
+        }
+
+        public bool IsBranchPinned(Models.Branch branch)
+        {
+            return _uiStates.PinnedBranches.Contains(branch.FullName);
+        }
+
+        public void TogglePinBranch(Models.Branch branch)
+        {
+            var pinned = _uiStates.PinnedBranches;
+            if (!pinned.Remove(branch.FullName))
+            {
+                pinned.Add(branch.FullName);
+                if (pinned.Count == 1)
+                    IsPinnedBranchGroupExpanded = true;
+            }
+
+            _uiStates.Save();
+            RebuildPinnedBranchTrees();
+        }
+
+        private void RebuildPinnedBranchTrees(bool removeStale = false)
+        {
+            var pinned = _uiStates.PinnedBranches;
+            var nodes = new List<BranchTreeNode>();
+            var stale = new List<string>();
+
+            foreach (var fullName in pinned)
+            {
+                var branch = _branches.Find(x => x.IsLocal &&
+                    x.FullName.Equals(fullName, StringComparison.Ordinal));
+                if (branch == null)
+                {
+                    stale.Add(fullName);
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(_filter) &&
+                    !branch.FullName.Contains(_filter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                nodes.Add(BranchTreeNode.Create(
+                    branch.Name,
+                    branch.FullName,
+                    branch,
+                    branch.CommitterDate));
+            }
+
+            if (removeStale && stale.Count > 0)
+            {
+                foreach (var s in stale)
+                    pinned.Remove(s);
+                _uiStates.Save();
+            }
+
+            HasPinnedBranches = nodes.Count > 0;
+            PinnedBranchTrees = nodes;
         }
 
         public bool IsSortingTagsByName
@@ -398,6 +477,11 @@ namespace SourceGit.ViewModels
         public InProgressContext InProgressContext
         {
             get => _workingCopy?.InProgressContext;
+        }
+
+        public bool IsSkippingOrAbortingMerge
+        {
+            get => _workingCopy is { InProgressContext: { }, IsCommitting: true };
         }
 
         public Models.BisectState BisectState
@@ -472,7 +556,6 @@ namespace SourceGit.ViewModels
             _histories = new Histories(this);
             _workingCopy = new WorkingCopy(this) { CommitMessage = _uiStates.LastCommitMessage };
             _stashesPage = new StashesPage(this);
-            _searchCommitContext = new SearchCommitContext(this);
             _selectedViewIndex = Preferences.Instance.ShowLocalChangesByDefault ? 1 : 0;
             _lastFetchTime = DateTime.Now;
             _autoFetchTimer = new Timer(AutoFetchByTimer, null, 5000, 5000);
@@ -483,7 +566,10 @@ namespace SourceGit.ViewModels
         {
             var commitMessage = _workingCopy.CommitMessage;
             if (!string.IsNullOrEmpty(commitMessage) && _workingCopy.InProgressContext != null)
+            {
                 File.WriteAllText(Path.Combine(GitDir, "MERGE_MSG"), commitMessage);
+                commitMessage = string.Empty; // Clears this from ui-state, since it is already saved in MERGE_MSG file.
+            }
 
             _uiStates.LastCommitMessage = commitMessage;
             _uiStates.Save();
@@ -557,7 +643,7 @@ namespace SourceGit.ViewModels
 
         public bool IsLFSEnabled()
         {
-            var path = Path.Combine(FullPath, ".git", "hooks", "pre-push");
+            var path = Path.Combine(GitDir, "hooks", "pre-push");
             if (!File.Exists(path))
                 return false;
 
@@ -629,6 +715,18 @@ namespace SourceGit.ViewModels
             var log = new CommandLog(name);
             Logs.Insert(0, log);
             return log;
+        }
+
+        public string GetRecommandedWorktreeDir()
+        {
+            var commonDirFile = Path.Combine(GitDir, "commondir");
+            var isWorktree = GitDir.IndexOf("/worktrees/", StringComparison.Ordinal) > 0 && File.Exists(commonDirFile);
+            var parentFolder = Path.GetFullPath(Path.Combine(FullPath, ".."));
+            if (isWorktree)
+                return parentFolder;
+
+            var dirName = $"{Path.GetFileName(FullPath)}-worktrees";
+            return Path.Combine(parentFolder, dirName);
         }
 
         public void RefreshAll()
@@ -759,7 +857,6 @@ namespace SourceGit.ViewModels
         public void RefreshAfterCreateBranch(Models.Branch created, bool checkout)
         {
             _watcher?.MarkBranchUpdated();
-            _watcher?.MarkWorkingCopyUpdated();
 
             _branches.RemoveAll(b => b.IsLocal && b.Name.Equals(created.Name, StringComparison.Ordinal));
             _branches.Add(created);
@@ -783,7 +880,8 @@ namespace SourceGit.ViewModels
                 if (folderEndIdx > 10)
                     _uiStates.ExpandedBranchNodesInSideBar.Add(created.FullName.Substring(0, folderEndIdx));
 
-                if (_historyFilterMode == Models.FilterMode.Included)
+                if (_historyFilterMode == Models.FilterMode.Included &&
+                    !_uiStates.IsCoveredByFolderFilter(created.FullName, Models.FilterType.LocalBranchFolder))
                     SetBranchFilterMode(created, Models.FilterMode.Included, false, false);
 
                 CurrentBranch = created;
@@ -803,6 +901,7 @@ namespace SourceGit.ViewModels
 
             var builder = BuildBranchTree(locals, [], false);
             LocalBranchTrees = builder.Locals;
+            RebuildPinnedBranchTrees();
             LocalBranchesCount = count;
 
             RefreshCommits();
@@ -813,7 +912,6 @@ namespace SourceGit.ViewModels
         public void RefreshAfterCheckoutBranch(Models.Branch checkouted)
         {
             _watcher?.MarkBranchUpdated();
-            _watcher?.MarkWorkingCopyUpdated();
 
             if (_currentBranch.IsDetachedHead)
             {
@@ -827,7 +925,8 @@ namespace SourceGit.ViewModels
 
             checkouted.IsCurrent = true;
             checkouted.WorktreePath = FullPath;
-            if (_historyFilterMode == Models.FilterMode.Included)
+            if (_historyFilterMode == Models.FilterMode.Included &&
+                !_uiStates.IsCoveredByFolderFilter(checkouted.FullName, Models.FilterType.LocalBranchFolder))
                 SetBranchFilterMode(checkouted, Models.FilterMode.Included, false, false);
 
             List<Models.Branch> locals = [];
@@ -839,7 +938,9 @@ namespace SourceGit.ViewModels
 
             var builder = BuildBranchTree(locals, [], false);
             LocalBranchTrees = builder.Locals;
+            RebuildPinnedBranchTrees();
             CurrentBranch = checkouted;
+            GetOwnerPage()?.ChangeDirtyState(Models.DirtyState.HasPendingPullOrPush, !checkouted.IsTrackStatusVisible);
 
             RefreshCommits();
             RefreshWorkingCopyChanges();
@@ -852,6 +953,10 @@ namespace SourceGit.ViewModels
 
             var newFullName = $"refs/heads/{newName}";
             _uiStates.RenameBranchFilter(b.FullName, newFullName);
+
+            var pinnedIdx = _uiStates.PinnedBranches.IndexOf(b.FullName);
+            if (pinnedIdx >= 0)
+                _uiStates.PinnedBranches[pinnedIdx] = newFullName;
 
             var renamed = new Models.Branch
             {
@@ -885,6 +990,7 @@ namespace SourceGit.ViewModels
 
             var builder = BuildBranchTree(locals, [], false);
             LocalBranchTrees = builder.Locals;
+            RebuildPinnedBranchTrees();
 
             RefreshCommits();
             RefreshWorktrees();
@@ -997,6 +1103,13 @@ namespace SourceGit.ViewModels
 
         public void SetTagFilterMode(Models.Tag tag, Models.FilterMode mode)
         {
+            // Auto turn off `FocusOnCurrentBranch` when user set a tag filter manually.
+            if (_uiStates.FocusOnCurrentBranch)
+            {
+                _uiStates.FocusOnCurrentBranch = false;
+                OnPropertyChanged(nameof(FocusOnCurrentBranch));
+            }
+
             var changed = _uiStates.UpdateHistoryFilters(tag.Name, Models.FilterType.Tag, mode);
             if (changed)
                 RefreshHistoryFilters(true);
@@ -1011,6 +1124,13 @@ namespace SourceGit.ViewModels
 
         public void SetBranchFilterMode(BranchTreeNode node, Models.FilterMode mode, bool clearExists, bool refresh)
         {
+            // Auto turn off `FocusOnCurrentBranch` when user set a branch filter manually.
+            if (_uiStates.FocusOnCurrentBranch)
+            {
+                _uiStates.FocusOnCurrentBranch = false;
+                OnPropertyChanged(nameof(FocusOnCurrentBranch));
+            }
+
             var isLocal = node.Path.StartsWith("refs/heads/", StringComparison.Ordinal);
             var tree = isLocal ? _localBranchTrees : _remoteBranchTrees;
 
@@ -1072,16 +1192,25 @@ namespace SourceGit.ViewModels
                 ShowPopup(popup);
         }
 
+        public void NotifyIsSkippingOrAbortingMergeChanged()
+        {
+            OnPropertyChanged(nameof(IsSkippingOrAbortingMerge));
+        }
+
         public async Task SkipMergeAsync()
         {
-            if (_workingCopy != null)
-                await _workingCopy.SkipMergeAsync();
+            if (_workingCopy is not { IsCommitting: false } wc)
+                return;
+
+            await wc.SkipMergeAsync();
         }
 
         public async Task AbortMergeAsync()
         {
-            if (_workingCopy != null)
-                await _workingCopy.AbortMergeAsync();
+            if (_workingCopy is not { IsCommitting: false } wc)
+                return;
+
+            await wc.AbortMergeAsync();
         }
 
         public List<(Models.CustomAction, CustomActionContextMenuLabel)> GetCustomActions(Models.CustomActionScope scope)
@@ -1145,7 +1274,7 @@ namespace SourceGit.ViewModels
                 var remotes = await new Commands.QueryRemotes(FullPath).GetResultAsync().ConfigureAwait(false);
                 var builder = BuildBranchTree(branches, remotes);
 
-                Dispatcher.UIThread.Invoke(() =>
+                Dispatcher.UIThread.Post(() =>
                 {
                     if (token.IsCancellationRequested)
                         return;
@@ -1155,6 +1284,11 @@ namespace SourceGit.ViewModels
                     CurrentBranch = branches.Find(x => x.IsCurrent);
                     LocalBranchTrees = builder.Locals;
                     RemoteBranchTrees = builder.Remotes;
+
+                    // `QueryBranches` returns an empty list when it fails, so pinned branches can not be considered deleted.
+                    RebuildPinnedBranchTrees(branches.Count > 0);
+
+                    ValidateHistoryFilters(true);
 
                     var localBranchesCount = 0;
                     foreach (var b in branches)
@@ -1179,7 +1313,7 @@ namespace SourceGit.ViewModels
             {
                 var worktrees = await new Commands.Worktree(FullPath).ReadAllAsync().ConfigureAwait(false);
                 var cleaned = Worktree.Build(FullPath, worktrees);
-                Dispatcher.UIThread.Invoke(() => Worktrees = cleaned);
+                Dispatcher.UIThread.Post(() => Worktrees = cleaned);
             });
         }
 
@@ -1194,13 +1328,14 @@ namespace SourceGit.ViewModels
             Task.Run(async () =>
             {
                 var tags = await new Commands.QueryTags(FullPath).GetResultAsync().ConfigureAwait(false);
-                Dispatcher.UIThread.Invoke(() =>
+                Dispatcher.UIThread.Post(() =>
                 {
                     if (token.IsCancellationRequested)
                         return;
 
                     Tags = tags;
                     VisibleTags = BuildVisibleTags();
+                    ValidateHistoryFilters(false);
                 });
             }, token);
         }
@@ -1219,14 +1354,40 @@ namespace SourceGit.ViewModels
 
                 var builder = new StringBuilder();
                 builder
-                    .Append('-').Append(Preferences.Instance.MaxHistoryCommits).Append(' ')
-                    .Append(_uiStates.BuildHistoryParams(GitDir));
+                    .Append('-')
+                    .Append(Preferences.Instance.MaxHistoryCommits)
+                    .Append(' ');
+
+                if (_uiStates.FocusOnCurrentBranch)
+                {
+                    var upstream = await new Commands.QueryUpstreamOfCurrentBranch(FullPath)
+                        .GetResultAsync()
+                        .ConfigureAwait(false);
+                    builder.Append(_uiStates.BuildHistoryParams_FocusOnCurrentBranchMode(upstream));
+                }
+                else
+                {
+                    builder.Append(_uiStates.BuildHistoryParams_NormalMode(GitDir));
+                }
 
                 var commits = await new Commands.QueryCommits(FullPath, builder.ToString())
                     .GetResultAsync()
                     .ConfigureAwait(false);
 
-                Dispatcher.UIThread.Invoke(() =>
+                var merged = new HashSet<string>();
+                foreach (var c in commits)
+                {
+                    if (merged.Remove(c.SHA))
+                        c.IsMerged = true;
+
+                    if (c.IsMerged)
+                    {
+                        foreach (var p in c.Parents)
+                            merged.Add(p);
+                    }
+                }
+
+                Dispatcher.UIThread.Post(() =>
                 {
                     if (token.IsCancellationRequested)
                         return;
@@ -1252,7 +1413,7 @@ namespace SourceGit.ViewModels
             {
                 if (_submodules.Count > 0)
                 {
-                    Dispatcher.UIThread.Invoke(() =>
+                    Dispatcher.UIThread.Post(() =>
                     {
                         Submodules = [];
                         VisibleSubmodules = BuildVisibleSubmodules();
@@ -1266,7 +1427,7 @@ namespace SourceGit.ViewModels
             {
                 var submodules = await new Commands.QuerySubmodules(FullPath).GetResultAsync().ConfigureAwait(false);
 
-                Dispatcher.UIThread.Invoke(() =>
+                Dispatcher.UIThread.Post(() =>
                 {
                     bool hasChanged = _submodules.Count != submodules.Count;
                     if (!hasChanged)
@@ -1317,12 +1478,13 @@ namespace SourceGit.ViewModels
             Task.Run(async () =>
             {
                 var changes = await new Commands.QueryLocalChanges(FullPath, _uiStates.IncludeUntrackedInLocalChanges, noOptionalLocks)
+                    .WithCancellation(token)
                     .GetResultAsync()
                     .ConfigureAwait(false);
 
                 changes.Sort((l, r) => Models.NumericSort.Compare(l.Path, r.Path));
 
-                Dispatcher.UIThread.Invoke(() =>
+                Dispatcher.UIThread.Post(() =>
                 {
                     if (token.IsCancellationRequested)
                         return;
@@ -1349,7 +1511,7 @@ namespace SourceGit.ViewModels
             Task.Run(async () =>
             {
                 var stashes = await new Commands.QueryStashes(FullPath).GetResultAsync().ConfigureAwait(false);
-                Dispatcher.UIThread.Invoke(() =>
+                Dispatcher.UIThread.Post(() =>
                 {
                     if (token.IsCancellationRequested)
                         return;
@@ -1360,14 +1522,6 @@ namespace SourceGit.ViewModels
                     StashesCount = stashes.Count;
                 });
             }, token);
-        }
-
-        public void ToggleHistoryShowFlag(Models.HistoryShowFlags flag)
-        {
-            if (_uiStates.HistoryShowFlags.HasFlag(flag))
-                HistoryShowFlags -= flag;
-            else
-                HistoryShowFlags |= flag;
         }
 
         public void CreateNewBranch()
@@ -1412,6 +1566,7 @@ namespace SourceGit.ViewModels
                 foreach (var b in _branches)
                 {
                     if (b.IsLocal &&
+                        !string.IsNullOrEmpty(b.Upstream) &&
                         b.Upstream.Equals(branch.FullName, StringComparison.Ordinal) &&
                         b.Ahead.Count == 0)
                     {
@@ -1537,9 +1692,8 @@ namespace SourceGit.ViewModels
             if (selfPage == null)
                 return;
 
-            var root = Path.GetFullPath(Path.Combine(FullPath, submodule));
-            var normalizedPath = root.Replace('\\', '/').TrimEnd('/');
-            App.GetLauncher().OpenRepositoryInTab(normalizedPath, null);
+            var fullpath = Path.GetFullPath(Path.Combine(FullPath, submodule));
+            App.GetLauncher().OpenSubRepository(selfPage, fullpath);
         }
 
         public void AddWorktree()
@@ -1603,18 +1757,6 @@ namespace SourceGit.ViewModels
             }
 
             return all;
-        }
-
-        public void DiscardAllChanges()
-        {
-            if (CanCreatePopup())
-                ShowPopup(new Discard(this));
-        }
-
-        public void ClearStashes()
-        {
-            if (CanCreatePopup())
-                ShowPopup(new ClearStashes(this));
         }
 
         public async Task<bool> SaveCommitAsPatchAsync(Models.Commit commit, string folder, int index = 0)
@@ -1827,6 +1969,37 @@ namespace SourceGit.ViewModels
             }
         }
 
+        private void ValidateHistoryFilters(bool forBranch)
+        {
+            if (_historyFilterMode == Models.FilterMode.None)
+                return;
+
+            var set = new HashSet<string>();
+
+            if (forBranch)
+            {
+                foreach (var b in _branches)
+                    set.Add(b.FullName);
+
+                foreach (var f in _uiStates.HistoryFilters)
+                {
+                    if (f.Type is Models.FilterType.LocalBranch or Models.FilterType.RemoteBranch)
+                        f.IsValid = set.Contains(f.Pattern);
+                }
+            }
+            else
+            {
+                foreach (var t in _tags)
+                    set.Add(t.Name);
+
+                foreach (var f in _uiStates.HistoryFilters)
+                {
+                    if (f.Type is Models.FilterType.Tag)
+                        f.IsValid = set.Contains(f.Pattern);
+                }
+            }
+        }
+
         private BranchTreeNode FindBranchNode(List<BranchTreeNode> nodes, string path)
         {
             if (string.IsNullOrEmpty(path))
@@ -1884,11 +2057,11 @@ namespace SourceGit.ViewModels
                 if (desire > now)
                     return;
 
-                var remotes = new List<string>();
+                var remotes = new List<Models.Remote>();
                 foreach (var r in _remotes)
                 {
                     if (!r.DisableAutoFetch)
-                        remotes.Add(r.Name);
+                        remotes.Add(r);
                 }
 
                 if (remotes.Count == 0)
@@ -1898,7 +2071,7 @@ namespace SourceGit.ViewModels
                 log = CreateLog("Auto-Fetch");
 
                 foreach (var remote in remotes)
-                    await new Commands.Fetch(FullPath, remote).Use(log).RunAsync();
+                    await new Commands.Fetch(FullPath, remote).Use(log).ExecAsync();
 
                 _lastFetchTime = DateTime.Now;
             }
@@ -1928,14 +2101,13 @@ namespace SourceGit.ViewModels
         private int _localChangesCount = 0;
         private int _stashesCount = 0;
 
-        private bool _isSearchingCommits = false;
-        private SearchCommitContext _searchCommitContext = null;
-
         private string _filter = string.Empty;
         private List<Models.Remote> _remotes = [];
         private List<Models.Branch> _branches = [];
         private Models.Branch _currentBranch = null;
         private List<BranchTreeNode> _localBranchTrees = [];
+        private List<BranchTreeNode> _pinnedBranchTrees = [];
+        private bool _hasPinnedBranches = false;
         private List<BranchTreeNode> _remoteBranchTrees = [];
         private List<Worktree> _worktrees = [];
         private List<Models.Tag> _tags = [];

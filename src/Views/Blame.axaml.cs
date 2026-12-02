@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
@@ -32,11 +33,12 @@ namespace SourceGit.Views
                 if (_editor.BlameData == null)
                     return;
 
+                _shaHitBoxes.Clear();
+
                 var view = TextView;
                 if (view is { VisualLinesValid: true })
                 {
                     var typeface = view.CreateTypeface();
-                    var underlinePen = new Pen(Brushes.DarkOrange);
                     var width = Bounds.Width;
                     var lineHeight = view.DefaultLineHeight;
                     var pixelHeight = PixelSnapHelpers.GetPixelSize(view).Height;
@@ -51,9 +53,24 @@ namespace SourceGit.Views
                             break;
 
                         var info = _editor.BlameData.LineInfos[lineNumber - 1];
-                        var x = 0.0;
+                        var x = 8.0;
+                        var lineTop = line.GetTextLineVisualYPosition(line.TextLines[0], VisualYPosition.LineTop) - view.VerticalOffset;
                         var y = line.GetTextLineVisualYPosition(line.TextLines[0], VisualYPosition.LineMiddle) - view.VerticalOffset;
-                        if (!info.IsFirstInGroup && y > lineHeight)
+
+                        var forceDrawFirstVisualLine = lineTop < 0;
+                        if (forceDrawFirstVisualLine)
+                        {
+                            // When there is enough space (the 2nd visual line is not a group leader),
+                            // move the line to make sure it is not cropped
+                            if (lineNumber < _editor.BlameData.LineInfos.Count)
+                            {
+                                var nextLineInfo = _editor.BlameData.LineInfos[lineNumber];
+                                if (!nextLineInfo.IsFirstInGroup)
+                                    y = lineHeight * 0.5;
+                            }
+                        }
+
+                        if (!info.IsFirstInGroup && !forceDrawFirstVisualLine)
                             continue;
 
                         var shaLink = new FormattedText(
@@ -63,10 +80,8 @@ namespace SourceGit.Views
                             typeface,
                             _editor.FontSize,
                             Brushes.DarkOrange);
-                        var shaLinkTop = y - shaLink.Height * 0.5;
-                        var underlineY = PixelSnapHelpers.PixelAlign(y + shaLink.Height * 0.5 + 0.5, pixelHeight);
-                        context.DrawText(shaLink, new Point(x, shaLinkTop));
-                        context.DrawLine(underlinePen, new Point(x, underlineY), new Point(x + shaLink.Width, underlineY));
+                        var shaLinkMiddle = y - shaLink.Height * 0.5;
+                        context.DrawText(shaLink, new Point(x, shaLinkMiddle));
                         x += shaLink.Width + 8;
 
                         var author = new FormattedText(
@@ -88,7 +103,13 @@ namespace SourceGit.Views
                             _editor.FontSize,
                             _editor.Foreground);
                         var timeTop = y - time.Height * 0.5;
-                        context.DrawText(time, new Point(width - time.Width, timeTop));
+                        context.DrawText(time, new Point(width - time.Width - 8, timeTop));
+
+                        if (lineNumber > 1)
+                            context.DrawLine(new Pen(_editor.BorderBrush, 1), new Point(0, lineTop), new Point(Bounds.Width, lineTop));
+
+                        var hitBox = new HitBox(new Rect(8, lineTop, shaLink.Width, lineHeight), info);
+                        _shaHitBoxes.Add(hitBox);
                     }
                 }
             }
@@ -101,14 +122,8 @@ namespace SourceGit.Views
                 {
                     var typeface = view.CreateTypeface();
                     var calculated = new HashSet<string>();
-                    foreach (var line in view.VisualLines)
+                    foreach (var info in _editor.BlameData.LineInfos)
                     {
-                        var lineNumber = line.FirstDocumentLine.LineNumber;
-                        if (lineNumber > _editor.BlameData.LineInfos.Count)
-                            break;
-
-                        var info = _editor.BlameData.LineInfos[lineNumber - 1];
-
                         if (!calculated.Add(info.CommitSHA))
                             continue;
 
@@ -141,8 +156,9 @@ namespace SourceGit.Views
                             _editor.Foreground);
                         x += time.Width;
 
-                        if (maxWidth < x)
-                            maxWidth = x;
+                        var required = x + 16;
+                        if (maxWidth < required)
+                            maxWidth = required;
                     }
                 }
 
@@ -153,95 +169,48 @@ namespace SourceGit.Views
             {
                 base.OnPointerMoved(e);
 
-                var view = TextView;
-                if (!e.Handled && view is { VisualLinesValid: true })
+                if (DataContext is not ViewModels.Blame blame)
+                    return;
+
+                var pos = e.GetPosition(this);
+                foreach (var box in _shaHitBoxes)
                 {
-                    var pos = e.GetPosition(this);
-                    var typeface = view.CreateTypeface();
-                    var lineHeight = view.DefaultLineHeight;
-
-                    foreach (var line in view.VisualLines)
+                    if (box.Rect.Contains(pos))
                     {
-                        if (line.IsDisposed || line.FirstDocumentLine == null || line.FirstDocumentLine.IsDeleted)
-                            continue;
-
-                        var lineNumber = line.FirstDocumentLine.LineNumber;
-                        if (lineNumber > _editor.BlameData.LineInfos.Count)
-                            break;
-
-                        var info = _editor.BlameData.LineInfos[lineNumber - 1];
-                        var y = line.GetTextLineVisualYPosition(line.TextLines[0], VisualYPosition.LineTop) - view.VerticalOffset;
-                        var shaLink = new FormattedText(
-                            info.CommitSHA,
-                            CultureInfo.CurrentCulture,
-                            FlowDirection.LeftToRight,
-                            typeface,
-                            _editor.FontSize,
-                            Brushes.DarkOrange);
-
-                        var rect = new Rect(0, y, shaLink.Width, lineHeight);
-                        if (rect.Contains(pos))
-                        {
-                            Cursor = Cursor.Parse("Hand");
-
-                            if (DataContext is ViewModels.Blame blame)
-                            {
-                                var msg = blame.GetCommitMessage(info.CommitSHA);
-                                ToolTip.SetTip(this, msg);
-                            }
-
-                            return;
-                        }
+                        Cursor = Cursor.Parse("Hand");
+                        var msg = blame.GetCommitMessage(box.LineInfo.CommitSHA);
+                        ToolTip.SetTip(this, msg);
+                        return;
                     }
-
-                    Cursor = Cursor.Default;
-                    ToolTip.SetTip(this, null);
                 }
+
+                Cursor = Cursor.Default;
+                ToolTip.SetTip(this, null);
             }
 
             protected override void OnPointerPressed(PointerPressedEventArgs e)
             {
                 base.OnPointerPressed(e);
 
-                var view = TextView;
-                if (!e.Handled && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && view is { VisualLinesValid: true })
+                if (DataContext is not ViewModels.Blame blame)
+                    return;
+
+                var pos = e.GetPosition(this);
+                foreach (var box in _shaHitBoxes)
                 {
-                    var pos = e.GetPosition(this);
-                    var typeface = view.CreateTypeface();
-
-                    foreach (var line in view.VisualLines)
+                    if (box.Rect.Contains(pos))
                     {
-                        if (line.IsDisposed || line.FirstDocumentLine == null || line.FirstDocumentLine.IsDeleted)
-                            continue;
-
-                        var lineNumber = line.FirstDocumentLine.LineNumber;
-                        if (lineNumber > _editor.BlameData.LineInfos.Count)
-                            break;
-
-                        var info = _editor.BlameData.LineInfos[lineNumber - 1];
-                        var y = line.GetTextLineVisualYPosition(line.TextLines[0], VisualYPosition.TextTop) - view.VerticalOffset;
-                        var shaLink = new FormattedText(
-                            info.CommitSHA,
-                            CultureInfo.CurrentCulture,
-                            FlowDirection.LeftToRight,
-                            typeface,
-                            _editor.FontSize,
-                            Brushes.DarkOrange);
-
-                        var rect = new Rect(0, y, shaLink.Width, shaLink.Height);
-                        if (rect.Contains(pos))
-                        {
-                            if (DataContext is ViewModels.Blame blame)
-                                blame.NavigateToCommit(info.File, info.CommitSHA);
-
-                            e.Handled = true;
-                            break;
-                        }
+                        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+                        blame.NavigateToCommit(box.LineInfo.File, box.LineInfo.CommitSHA, e.KeyModifiers == modifier);
+                        break;
                     }
                 }
             }
 
+            private record HitBox(Rect Rect, Models.BlameLineInfo LineInfo);
+
             private readonly BlameTextEditor _editor = null;
+            private List<HitBox> _shaHitBoxes = [];
         }
 
         public class VerticalSeparatorMargin : AbstractMargin
@@ -363,12 +332,13 @@ namespace SourceGit.Views
 
             _textMate = Models.TextMateHelper.CreateForEditor(this);
 
-            TextArea.LeftMargins.Add(new CommitInfoMargin(this) { Margin = new Thickness(8, 0) });
+            TextArea.LeftMargins.Add(new CommitInfoMargin(this));
             TextArea.LeftMargins.Add(new VerticalSeparatorMargin(this));
             TextArea.LeftMargins.Add(new LineNumberMargin() { Margin = new Thickness(8, 0) });
             TextArea.LeftMargins.Add(new VerticalSeparatorMargin(this));
             TextArea.Caret.PositionChanged += OnTextAreaCaretPositionChanged;
             TextArea.TextView.BackgroundRenderers.Add(new LineBackgroundRenderer(this));
+            TextArea.TextView.BackgroundRenderers.Add(new LineFlashRenderer(this, () => _flashLine));
             TextArea.TextView.ContextRequested += OnTextViewContextRequested;
             TextArea.TextView.VisualLinesChanged += OnTextViewVisualLinesChanged;
             TextArea.TextView.Margin = new Thickness(4, 0);
@@ -414,6 +384,22 @@ namespace SourceGit.Views
             {
                 Models.TextMateHelper.SetThemeByApp(_textMate);
             }
+        }
+
+        public void FlashLine(int line)
+        {
+            _flashLine = line;
+            _flashUntil = Environment.TickCount64 + 800;
+            TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (Environment.TickCount64 >= _flashUntil)
+                {
+                    _flashLine = -1;
+                    TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+                }
+            }, TimeSpan.FromMilliseconds(800));
         }
 
         private void OnTextAreaCaretPositionChanged(object sender, EventArgs e)
@@ -467,6 +453,8 @@ namespace SourceGit.Views
         private int _tabWidth = 4;
         private TextMate.Installation _textMate = null;
         private string _highlight = string.Empty;
+        private int _flashLine = -1;
+        private long _flashUntil;
     }
 
     public partial class Blame : ChromelessWindow
@@ -499,6 +487,37 @@ namespace SourceGit.Views
                     e.Handled = true;
                 }
             }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+
+            var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            if (e.Key == Key.G &&
+                e.KeyModifiers == modifier &&
+                Editor.BlameData is { IsBinary: false } data)
+            {
+                if (GotoLineBar.IsVisible)
+                    GotoLineBar.Close();
+                else
+                    GotoLineBar.Open(data.LineInfos.Count);
+
+                e.Handled = true;
+            }
+        }
+
+        private void OnGotoLinePreview(object sender, int line)
+        {
+            Editor.TextArea.Caret.Line = line;
+            Editor.ScrollToLine(line);
+            Editor.FlashLine(line);
+        }
+
+        private void OnGotoLineClosed(object sender, EventArgs e)
+        {
+            GotoLineBar.Close();
+            Editor.TextArea.Focus();
         }
     }
 }

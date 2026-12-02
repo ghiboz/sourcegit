@@ -578,7 +578,8 @@ namespace SourceGit.Views
 
         private void OnTreeKeyDown(object _, KeyEventArgs e)
         {
-            if (e.Key == Key.F && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control))
+            var cmdKey = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            if (e.Key == Key.F && e.KeyModifiers == cmdKey)
             {
                 RaiseEvent(new RoutedEventArgs(SearchRequestedEvent));
                 e.Handled = true;
@@ -632,6 +633,25 @@ namespace SourceGit.Views
                     if (repo.CanCreatePopup())
                         repo.ShowPopup(new ViewModels.RenameBranch(repo, branch));
 
+                    e.Handled = true;
+                }
+            }
+            else if (e.Key == Key.C && e.KeyModifiers == cmdKey)
+            {
+                var selected = BranchesPresenter.SelectedItems;
+                if (selected == null)
+                    return;
+
+                var branches = new List<Models.Branch>();
+                foreach (var item in selected)
+                {
+                    if (item is ViewModels.BranchTreeNode node)
+                        CollectBranchesInNode(branches, node);
+                }
+
+                if (branches.Count == 1)
+                {
+                    var _1 = this.CopyTextAsync(branches[0].Name);
                     e.Handled = true;
                 }
             }
@@ -704,7 +724,7 @@ namespace SourceGit.Views
         {
             var current = repo.CurrentBranch;
             var menu = new ContextMenu();
-            var upstream = repo.Branches.Find(x => x.FullName.Equals(branch.Upstream, StringComparison.Ordinal));
+            var upstream = !string.IsNullOrEmpty(branch.Upstream) ? repo.Branches.Find(x => x.FullName.Equals(branch.Upstream, StringComparison.Ordinal)) : null;
 
             var push = new MenuItem();
             push.Header = App.Text("BranchCM.Push", branch.Name);
@@ -805,6 +825,21 @@ namespace SourceGit.Views
                     e.Handled = true;
                 };
                 menu.Items.Add(checkout);
+
+                if (hasNoWorktree)
+                {
+                    var checkoutAsWorktree = new MenuItem();
+                    checkoutAsWorktree.Header = App.Text("BranchCM.CheckoutAsWorktree", branch.Name);
+                    checkoutAsWorktree.Icon = this.CreateMenuIcon("Icons.Worktree.Add");
+                    checkoutAsWorktree.Click += (_, e) =>
+                    {
+                        if (repo.CanCreatePopup())
+                            repo.ShowPopup(new ViewModels.CheckoutAsWorktree(repo, branch));
+
+                        e.Handled = true;
+                    };
+                    menu.Items.Add(checkoutAsWorktree);
+                }
                 menu.Items.Add(new MenuItem() { Header = "-" });
 
                 if (upstream != null && hasNoWorktree)
@@ -948,6 +983,17 @@ namespace SourceGit.Views
 
             if (!branch.IsDetachedHead)
             {
+                var pin = new MenuItem();
+                pin.Header = repo.IsBranchPinned(branch)
+                    ? App.Text("BranchCM.Unpin", branch.Name)
+                    : App.Text("BranchCM.Pin", branch.Name);
+                pin.Icon = this.CreateMenuIcon("Icons.Pin");
+                pin.Click += (_, e) =>
+                {
+                    repo.TogglePinBranch(branch);
+                    e.Handled = true;
+                };
+
                 var editDescription = new MenuItem();
                 editDescription.Header = App.Text("BranchCM.EditDescription", branch.Name);
                 editDescription.Icon = this.CreateMenuIcon("Icons.Edit");
@@ -983,6 +1029,7 @@ namespace SourceGit.Views
                 };
 
                 menu.Items.Add(new MenuItem() { Header = "-" });
+                menu.Items.Add(pin);
                 menu.Items.Add(editDescription);
                 menu.Items.Add(rename);
                 menu.Items.Add(delete);
@@ -1054,6 +1101,30 @@ namespace SourceGit.Views
                     };
                     menu.Items.Add(tracking);
                 }
+
+                if (!string.IsNullOrEmpty(branch.Upstream))
+                {
+                    var upstreamName = upstream?.FriendlyName
+                        ?? (branch.Upstream.StartsWith("refs/remotes/", StringComparison.Ordinal)
+                            ? branch.Upstream.Substring("refs/remotes/".Length)
+                            : branch.Upstream);
+
+                    var unsetUpstream = new MenuItem();
+                    unsetUpstream.Header = App.Text("BranchCM.UnsetUpstream", upstreamName);
+                    unsetUpstream.Icon = this.CreateMenuIcon("Icons.Undo");
+                    unsetUpstream.Click += async (_, e) =>
+                    {
+                        var log = repo.CreateLog("Unset Upstream");
+                        var succ = await new Commands.Branch(repo.FullPath, branch.Name)
+                            .Use(log)
+                            .SetUpstreamAsync(null);
+                        log.Complete();
+                        if (succ)
+                            repo.MarkBranchesDirtyManually();
+                        e.Handled = true;
+                    };
+                    menu.Items.Add(unsetUpstream);
+                }
             }
 
             var archive = new MenuItem();
@@ -1071,6 +1142,7 @@ namespace SourceGit.Views
             var copy = new MenuItem();
             copy.Header = App.Text("BranchCM.CopyName");
             copy.Icon = this.CreateMenuIcon("Icons.Copy");
+            copy.Tag = OperatingSystem.IsMacOS() ? "⌘+C" : "Ctrl+C";
             copy.Click += async (_, e) =>
             {
                 await this.CopyTextAsync(branch.Name);
@@ -1150,6 +1222,16 @@ namespace SourceGit.Views
                 e.Handled = true;
             };
 
+            var setPushURL = new MenuItem();
+            setPushURL.Header = App.Text("RemoteCM.SetPushURL");
+            setPushURL.Icon = this.CreateMenuIcon("Icons.Link");
+            setPushURL.Click += (_, e) =>
+            {
+                if (repo.CanCreatePopup())
+                    repo.ShowPopup(new ViewModels.SetPushURL(repo, remote));
+                e.Handled = true;
+            };
+
             var delete = new MenuItem();
             delete.Header = App.Text("RemoteCM.Delete");
             delete.Icon = this.CreateMenuIcon("Icons.Clear");
@@ -1170,6 +1252,7 @@ namespace SourceGit.Views
             };
 
             menu.Items.Add(edit);
+            menu.Items.Add(setPushURL);
             menu.Items.Add(delete);
             menu.Items.Add(new MenuItem() { Header = "-" });
             TryToAddCustomActionsToRemoteContextMenu(repo, menu, remote);
@@ -1185,12 +1268,25 @@ namespace SourceGit.Views
             var checkout = new MenuItem();
             checkout.Header = App.Text("BranchCM.Checkout", name);
             checkout.Icon = this.CreateMenuIcon("Icons.Check");
+            checkout.IsEnabled = !repo.IsBare;
             checkout.Click += async (_, e) =>
             {
                 await repo.CheckoutBranchAsync(branch);
                 e.Handled = true;
             };
             menu.Items.Add(checkout);
+
+            var checkoutAsWorktree = new MenuItem();
+            checkoutAsWorktree.Header = App.Text("BranchCM.CheckoutAsWorktree", name);
+            checkoutAsWorktree.Icon = this.CreateMenuIcon("Icons.Worktree.Add");
+            checkoutAsWorktree.Click += (_, e) =>
+            {
+                if (repo.CanCreatePopup())
+                    repo.ShowPopup(new ViewModels.CheckoutRemoteBranchAsWorktree(repo, branch));
+
+                e.Handled = true;
+            };
+            menu.Items.Add(checkoutAsWorktree);
             menu.Items.Add(new MenuItem() { Header = "-" });
 
             if (repo.CurrentBranch is { } current)
@@ -1343,6 +1439,7 @@ namespace SourceGit.Views
             var copy = new MenuItem();
             copy.Header = App.Text("BranchCM.CopyName");
             copy.Icon = this.CreateMenuIcon("Icons.Copy");
+            copy.Tag = OperatingSystem.IsMacOS() ? "⌘+C" : "Ctrl+C";
             copy.Click += async (_, e) =>
             {
                 await this.CopyTextAsync(name);
